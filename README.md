@@ -1,36 +1,89 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Rotmans Stand — Withdraw
 
-## Getting Started
+Страница вывода средств (USDT) с интеграцией API.
 
-First, run the development server:
+## Запуск
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Приложение доступно по адресу [http://localhost:3000](http://localhost:3000). Страница вывода: [http://localhost:3000/withdraw](http://localhost:3000/withdraw).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Тесты
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run test        # Unit-тесты (Vitest)
+npm run test:e2e    # E2E-тесты (Playwright)
+```
 
-## Learn More
+## API
 
-To learn more about Next.js, take a look at the following resources:
+Используются эндпоинты:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- `POST /v1/withdrawals` — создание заявки на вывод
+- `GET /v1/withdrawals/{id}` — получение заявки по ID
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+По умолчанию используется встроенный mock API (Next.js API routes). Для работы с внешним API задайте переменную окружения:
 
-## Deploy on Vercel
+```
+NEXT_PUBLIC_API_URL=https://your-api.example.com
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Ключевые решения
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Архитектура
+
+- **Next.js 14 App Router** + TypeScript
+- **Zustand** — состояние формы и результат (idle/loading/success/error)
+- **API client** — fetch с retry при сетевых ошибках (до 3 попыток, экспоненциальная задержка)
+
+### Idempotency
+
+- Каждый POST-запрос отправляется с заголовком `Idempotency-Key` (UUID)
+- При 409 возвращается понятное сообщение: «Заявка с таким idempotency_key уже существует»
+
+### Устойчивость UI
+
+- Защита от двойного submit: флаг `isSubmitting` и проверка `status !== 'loading'`
+- Состояния: idle → loading → success/error
+- Retry при сетевых ошибках без потери введённых данных (formData не сбрасывается)
+
+### Optional
+
+- **Восстановление заявки после reload** — последняя успешная заявка сохраняется в sessionStorage на 5 минут
+- **Мемоизация** — `React.memo` для WithdrawResult, `useCallback` для обработчиков, селекторы Zustand
+- **E2E-тест** — Playwright, полный flow submit
+
+### Безопасность
+
+- Без `dangerouslySetInnerHTML` и небезопасного рендера HTML
+- Access token не хранится в localStorage
+
+### Auth (прод-подход)
+
+Текущая реализация — mock без полноценной аутентификации. В продакшене рекомендуется:
+
+1. **httpOnly cookies** — access token в cookie с флагом `httpOnly`, недоступен из JavaScript
+2. **Refresh token** — короткоживущий access token + refresh token для обновления
+3. **OAuth 2.0 / OIDC** — делегирование аутентификации провайдеру (Auth0, Keycloak и т.п.)
+4. **Server-side session** — сессия на сервере, в cookie только session ID
+
+Токен передаётся в заголовке `Authorization: Bearer <token>` при каждом запросе. Получение токена — через отдельный auth flow (login, OAuth callback и т.д.).
+
+## Структура проекта
+
+```
+app/
+  withdraw/page.tsx     # Страница вывода
+  api/v1/withdrawals/   # Mock API
+components/withdraw/
+  WithdrawForm.tsx      # Форма
+  WithdrawResult.tsx    # Результат после успеха
+lib/api/
+  client.ts             # API client с retry
+  withdrawals.ts        # createWithdrawal
+stores/
+  withdrawStore.ts      # Zustand store
+```
